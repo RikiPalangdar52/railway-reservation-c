@@ -1,3 +1,4 @@
 railway
 data/*.dat
 railway.dSYM/
+.DS_Store
