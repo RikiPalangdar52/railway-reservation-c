@@ -4,7 +4,7 @@
 #include "train.h"
 
 #define MAX_TICKETS    500
-#define REFUND_PERCENT 50
+#define REFUND_PERCENT 75
 #ifndef ENABLE_WAITING
 #define ENABLE_WAITING 0   /* 0 = reject when full (college rule), 1 = waiting list (extra) */
 #endif
