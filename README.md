@@ -95,3 +95,6 @@ Started from an AI-generated base, then studied, tested and extended.
 - How input validation stops wrong inputs (letters, negative age, bad dates) from crashing the program.
 - How to build with a Makefile, run in VS Code on a Mac, and use Git and GitHub to commit and push my work.
 - I changed the fare heading to "Fare(Rs)" myself and tested the refund rule while studying the code.
+## Web version (C compiled to WebAssembly)
+Live: https://rikipalangdar52.github.io/railway-reservation-c/wasm/
+By TeamSR. The booking rules run as C code in your browser.
