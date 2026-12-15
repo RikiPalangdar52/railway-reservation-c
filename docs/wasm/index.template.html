@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Railway Reservation: C + WebAssembly</title>
+<meta name="theme-color" content="#16181D">
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --ink:#16181D; --amber:#F2A900; --red:#D7263D; --green:#2E9E6B; --slate:#5B6270;
+    --soft:#F2F3F5; --white:#FFFFFF; --line:#D9DCE1;
+    --bg:#FFFFFF; --card:#F2F3F5; --text:#16181D; --muted:#5B6270;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#101216; --card:#1C1F26; --text:#F2F3F5; --muted:#A3A9B5; --line:#2E333D; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 Calibri, "Segoe UI", system-ui, sans-serif; padding-bottom:84px; }
+  header { background:var(--ink); color:#fff; padding:18px 16px 16px; }
+  header h1 { margin:0; font:700 22px/1.2 Cambria, Georgia, serif; }
+  header p { margin:4px 0 0; color:#C9CED8; font-size:14px; }
+  main { max-width:720px; margin:0 auto; padding:16px; }
+  section { display:none; }
+  section.active { display:block; }
+  h2 { font:700 20px/1.2 Cambria, Georgia, serif; margin:4px 0 12px; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin:0 0 12px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .row > * { flex:1 1 140px; }
+  label { display:block; font-weight:700; font-size:14px; margin:10px 0 4px; }
+  input, select, button { font:inherit; }
+  input, select { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--text); }
+  button { border:0; border-radius:10px; padding:11px 16px; font-weight:700; cursor:pointer; background:var(--amber); color:var(--ink); }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button.danger { background:var(--red); color:#fff; }
+  button:focus-visible, input:focus-visible, select:focus-visible, nav button:focus-visible { outline:3px solid var(--amber); outline-offset:2px; }
+  .train h3 { margin:0; font-size:17px; }
+  .route { color:var(--muted); margin:2px 0 8px; }
+  .bar { height:8px; border-radius:6px; background:var(--line); overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--green); }
+  .bar i.low { background:var(--amber); } .bar i.zero { background:var(--red); }
+  .meta { display:flex; justify-content:space-between; font-size:14px; color:var(--muted); margin-top:6px; }
+  .chip { display:inline-block; padding:2px 10px; border-radius:20px; font-size:12px; font-weight:700; letter-spacing:.04em; }
+  .chip.c { background:var(--green); color:#fff; } .chip.x { background:var(--red); color:#fff; }
+  .msg { padding:10px 12px; border-radius:10px; margin:10px 0; font-weight:700; }
+  .msg.ok { background:#DDF3E8; color:#145A3B; } .msg.err { background:#FBE0E4; color:#8E1427; }
+  .ticket { background:#fff; color:#16181D; border-radius:16px; padding:16px; margin:12px 0; border:1px dashed var(--slate); }
+  .ticket .big { font:700 26px/1.2 Cambria, Georgia, serif; }
+  .ticket dl { display:grid; grid-template-columns:110px 1fr; gap:4px 8px; margin:10px 0 0; }
+  .ticket dt { color:var(--slate); } .ticket dd { margin:0; font-weight:700; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  .scroll { overflow-x:auto; }
+  nav { position:fixed; left:0; right:0; bottom:0; background:var(--ink); display:flex; justify-content:center; padding:6px 6px calc(6px + env(safe-area-inset-bottom)); gap:4px; }
+  nav button { flex:1 1 0; max-width:130px; background:transparent; color:#C9CED8; padding:10px 4px; font-size:13px; border-radius:10px; }
+  nav button.on { background:var(--amber); color:var(--ink); }
+  .hint { color:var(--muted); font-size:13px; }
+  @media print { header, nav, .noprint { display:none !important; } .ticket { border:2px solid #000; } }
+  .cfn { font-weight:400; font-size:12px; opacity:.85; }
+  .core { color:var(--muted); font-size:13px; margin:18px 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Railway Reservation System</h1>
+  <p>The rules are written in C and run in your browser through WebAssembly</p>
+</header>
+<main>
+
+<section id="trains" class="active">
+  <h2>Available trains</h2>
+  <div class="card">
+    <div class="row">
+      <div><label for="sFrom">From</label><input id="sFrom" placeholder="e.g. Delhi" autocomplete="off"></div>
+      <div><label for="sTo">To</label><input id="sTo" placeholder="e.g. Mumbai" autocomplete="off"></div>
+    </div>
+    <p class="hint">Leave empty to see all trains.</p>
+  </div>
+  <div id="trainList"></div>
+</section>
+
+<section id="book">
+  <h2>Book a ticket</h2>
+  <form id="bookForm" class="card" novalidate>
+    <label for="bTrain">Train</label><select id="bTrain"></select>
+    <p id="bAvail" class="hint"></p>
+    <label for="bName">Passenger name</label><input id="bName" maxlength="39" autocomplete="off">
+    <div class="row">
+      <div><label for="bAge">Age</label><input id="bAge" type="number" inputmode="numeric" min="1" max="120"></div>
+      <div><label for="bGender">Gender</label>
+        <select id="bGender"><option value="">Select</option><option value="M">Male</option><option value="F">Female</option><option value="O">Other</option></select></div>
+    </div>
+    <label for="bDate">Journey date</label><input id="bDate" type="date">
+    <p><button type="submit">Book ticket</button></p>
+    <div id="bMsg" role="status"></div>
+  </form>
+  <div id="bTicket"></div>
+</section>
+
+<section id="cancel">
+  <h2>Cancel a ticket</h2>
+  <form id="cancelForm" class="card" novalidate>
+    <label for="cPnr">PNR number</label><input id="cPnr" inputmode="numeric" placeholder="e.g. 1000001" autocomplete="off">
+    <p><button type="submit">Find booking</button></p>
+    <div id="cMsg" role="status"></div>
+  </form>
+  <div id="cResult"></div>
+</section>
+
+<section id="status">
+  <h2>Booking status</h2>
+  <form id="statusForm" class="card" novalidate>
+    <label for="pPnr">PNR number</label><input id="pPnr" inputmode="numeric" placeholder="e.g. 1000001" autocomplete="off">
+    <p><button type="submit">Check status</button></p>
+    <div id="pMsg" role="status"></div>
+  </form>
+  <div id="pResult"></div>
+</section>
+
+<section id="admin">
+  <h2>Admin</h2>
+  <div id="adminLock" class="card">
+    <form id="loginForm" novalidate>
+      <label for="aPass">Admin password</label><input id="aPass" type="password" autocomplete="off">
+      <p><button type="submit">Log in</button></p>
+      <div id="aMsg" role="status"></div>
+      <p class="hint">Demo password for the project: admin123</p>
+    </form>
+  </div>
+  <div id="adminPanel" hidden>
+    <form id="trainForm" class="card" novalidate>
+      <h2 style="font-size:17px">Add a train</h2>
+      <div class="row">
+        <div><label for="tNo">Train number</label><input id="tNo" type="number" inputmode="numeric"></div>
+        <div><label for="tName">Train name</label><input id="tName" maxlength="39"></div>
+      </div>
+      <div class="row">
+        <div><label for="tFrom">From</label><input id="tFrom" maxlength="39"></div>
+        <div><label for="tTo">To</label><input id="tTo" maxlength="39"></div>
+      </div>
+      <div class="row">
+        <div><label for="tSeats">Total seats</label><input id="tSeats" type="number" inputmode="numeric" min="1"></div>
+        <div><label for="tFare">Fare per seat</label><input id="tFare" type="number" inputmode="decimal" min="0"></div>
+      </div>
+      <p><button type="submit">Add train</button></p>
+      <div id="tMsg" role="status"></div>
+    </form>
+    <div class="card">
+      <h2 style="font-size:17px">All bookings</h2>
+      <div class="scroll"><table id="allBookings"></table></div>
+    </div>
+    <p class="noprint"><button class="ghost" id="logout" type="button">Log out</button>
+      <button class="danger" id="resetData" type="button">Reset demo data</button></p>
+  </div>
+</section>
+
+<p class="core" id="coreInfo">Loading the C code...</p>
+</main>
+<nav aria-label="Main menu">
+  <button data-tab="trains" class="on">Trains</button>
+  <button data-tab="book">Book</button>
+  <button data-tab="cancel">Cancel</button>
+  <button data-tab="status">Status</button>
+  <button data-tab="admin">Admin</button>
+</nav>
+
+<script>
+"use strict";
+/* The rules (PNR, seats, full train, refund) are NOT written here.
+   They are in railway_core.c, compiled to railway.wasm and embedded below.
+   This script only shows the screens and calls the C functions. */
+const WASM_B64 = "__WASM_B64__";
+const KEY = "railway_wasm_v1";
+let X;                                   /* the C functions (WebAssembly exports) */
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+/* ---------- talking to C: strings go through 3 small buffers ---------- */
+const mem = () => new Uint8Array(X.memory.buffer);
+function put(i, s) {
+  const p = X.rw_buf(i);
+  let b = enc.encode(String(s));
+  if (b.length > 39) { let n = 39; while (n > 0 && (b[n] & 0xC0) === 0x80) n--; b = b.slice(0, n); }
+  const m = mem(); m.set(b, p); m[p + b.length] = 0;
+}
+function str(p) { const m = mem(); let e = p; while (m[e]) e++; return dec.decode(m.slice(p, e)); }
+
+const ERR = {
+  "-1": "Train not found.",
+  "-2": "Sorry, no seats available on this train. Booking rejected.",
+  "-3": "Name cannot be empty.",
+  "-4": "Invalid age.",
+  "-5": "Invalid gender.",
+  "-6": "Invalid date.",
+  "-7": "The system is full.",
+  "-8": "Train already exists.",
+  "-9": "Invalid number, seats or fare.",
+  "-10": "PNR not found.",
+  "-11": "Already cancelled."
+};
+
+/* ---------- reading data out of C ---------- */
+const trainAt = (i) => ({ idx: i, no: X.rw_train_no(i), name: str(X.rw_train_name(i)), from: str(X.rw_train_from(i)),
+  to: str(X.rw_train_to(i)), totalSeats: X.rw_train_seats(i), fare: X.rw_train_fare(i) / 100 });
+const ticketAt = (i) => ({ idx: i, pnr: X.rw_ticket_pnr(i), trainNo: X.rw_ticket_train(i), name: str(X.rw_ticket_name(i)),
+  age: X.rw_ticket_age(i), gender: String.fromCharCode(X.rw_ticket_gender(i)), date: str(X.rw_ticket_date(i)),
+  seat: X.rw_ticket_seat(i), status: String.fromCharCode(X.rw_ticket_status(i)), paid: X.rw_ticket_paid(i) / 100 });
+const allTrains = () => Array.from({ length: X.rw_train_count() }, (_, i) => trainAt(i));
+const allTickets = () => Array.from({ length: X.rw_ticket_count() }, (_, i) => ticketAt(i));
+function findTrain(no) { const n = Number(no); if (!Number.isInteger(n) || n > 2147483647) return null; const i = X.rw_find_train(n); return i < 0 ? null : trainAt(i); }
+function findPnr(p) { const n = Number(p); if (!Number.isInteger(n) || n < 1 || n > 2147483647) return null; const i = X.rw_find_ticket(n); return i < 0 ? null : ticketAt(i); }
+const freeSeats = (t) => X.rw_seats_free(t.idx);
+const booked = (t) => t.totalSeats - freeSeats(t);
+
+/* ---------- saving (browser storage, like the .dat files in the terminal version) ---------- */
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({
+      next: X.rw_next_pnr(),
+      trains: allTrains().map((t) => ({ no: t.no, name: t.name, from: t.from, to: t.to, seats: t.totalSeats, fare: Math.round(t.fare * 100) })),
+      tickets: allTickets().map((t) => ({ pnr: t.pnr, trainNo: t.trainNo, name: t.name, age: t.age, gender: t.gender.charCodeAt(0),
+        date: t.date, seat: t.seat, status: t.status.charCodeAt(0), paid: Math.round(t.paid * 100) }))
+    }));
+  } catch (e) { /* storage blocked: the page still works, data just is not kept */ }
+}
+function addTrainC(no, name, from, to, seats, farePaise) { put(0, name); put(1, from); put(2, to); return X.rw_add_train(no, seats, farePaise); }
+function seed() {
+  addTrainC(12301, "Capital Express", "Delhi", "Mumbai", 6, 150000);
+  addTrainC(12411, "Coastal Mail", "Mumbai", "Goa", 4, 80000);
+  addTrainC(12677, "Hill Queen", "Kolkata", "Darjeeling", 8, 65000);
+}
+function load() {
+  X.rw_reset();
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) { d = null; }
+  if (d && Array.isArray(d.trains) && Array.isArray(d.tickets) && d.trains.length) {
+    d.trains.forEach((t) => addTrainC(t.no, t.name, t.from, t.to, t.seats, t.fare));
+    d.tickets.forEach((t) => { put(0, t.name); put(1, t.date); X.rw_restore_ticket(t.pnr, t.trainNo, t.age, t.gender, t.seat, t.status, t.paid); });
+    if (d.next) X.rw_set_next_pnr(d.next);
+    return;
+  }
+  seed();
+}
+
+/* ---------- helpers ---------- */
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === "class") n.className = v; else n.setAttribute(k, v); }
+  for (const kid of kids) n.append(kid);
+  return n;
+};
+/* shows a result and which C function made the decision */
+function msg(target, text, ok, fn) {
+  const box = el("div", { class: "msg " + (ok ? "ok" : "err") }, text);
+  if (fn) box.append(el("span", { class: "cfn" }, " (decided by C: " + fn + ")"));
+  target.replaceChildren(box);
+}
+const money = (n) => Number(n).toFixed(2);
+const isoToC = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m ? m[3] + "-" + m[2] + "-" + m[1] : ""; };
+
+/* ---------- tabs ---------- */
+function show(tab) {
+  document.querySelectorAll("section").forEach((s) => s.classList.toggle("active", s.id === tab));
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  window.scrollTo(0, 0);
+  if (tab === "book") fillTrainSelect();
+}
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+
+/* ---------- 1. view trains ---------- */
+function renderTrains() {
+  const f = $("sFrom").value.trim().toLowerCase(), t = $("sTo").value.trim().toLowerCase();
+  const list = allTrains().filter((x) => (!f || x.from.toLowerCase().includes(f)) && (!t || x.to.toLowerCase().includes(t)));
+  const box = $("trainList");
+  box.replaceChildren();
+  if (!list.length) { box.append(el("p", { class: "hint" }, "No train found on this route.")); return; }
+  list.forEach((tr) => {
+    const free = freeSeats(tr), pct = Math.round((free / tr.totalSeats) * 100);
+    const bar = el("div", { class: "bar" }, el("i", { class: free === 0 ? "zero" : pct <= 25 ? "low" : "", style: "width:" + pct + "%" }));
+    const go = el("button", { type: "button" }, free === 0 ? "Full" : "Book");
+    if (free === 0) go.disabled = true;
+    go.addEventListener("click", () => { show("book"); $("bTrain").value = String(tr.no); updateAvail(); });
+    box.append(el("div", { class: "card train" },
+      el("h3", {}, tr.no + "  " + tr.name),
+      el("div", { class: "route" }, tr.from + "  →  " + tr.to),
+      bar,
+      el("div", { class: "meta" }, el("span", {}, "Total " + tr.totalSeats + " | Booked " + (tr.totalSeats - free) + " | Free " + free), el("span", {}, "Fare Rs " + money(tr.fare))),
+      el("p", {}, go)));
+  });
+}
+$("sFrom").addEventListener("input", renderTrains);
+$("sTo").addEventListener("input", renderTrains);
+
+/* ---------- 2. book ---------- */
+function fillTrainSelect() {
+  const sel = $("bTrain"), cur = sel.value;
+  sel.replaceChildren(el("option", { value: "" }, "Select a train"));
+  allTrains().forEach((t) => sel.append(el("option", { value: String(t.no) }, t.no + " " + t.name + " (" + t.from + " to " + t.to + ")")));
+  if (cur) sel.value = cur;
+  updateAvail();
+}
+function updateAvail() {
+  const t = findTrain($("bTrain").value);
+  $("bAvail").textContent = t ? "Seats: total " + t.totalSeats + ", booked " + booked(t) + ", free " + freeSeats(t) + ". Fare Rs " + money(t.fare) : "";
+}
+$("bTrain").addEventListener("change", updateAvail);
+$("bDate").min = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+function ticketCard(t) {
+  const tr = findTrain(t.trainNo) || { name: "", from: "", to: "" };
+  const dl = el("dl", {});
+  [["Passenger", t.name + " (" + t.age + ", " + t.gender + ")"], ["Train", t.trainNo + " " + tr.name], ["Route", tr.from + " to " + tr.to],
+   ["Date", t.date], ["Seat", t.status === "C" ? String(t.seat) : "-"], ["Fare paid", "Rs " + money(t.paid)]]
+    .forEach(([k, v]) => { dl.append(el("dt", {}, k)); dl.append(el("dd", {}, v)); });
+  const chip = el("span", { class: "chip " + (t.status === "C" ? "c" : "x") }, t.status === "C" ? "CONFIRMED" : "CANCELLED");
+  return el("div", { class: "ticket" }, el("div", { class: "hint" }, "RAILWAY TICKET"), el("div", { class: "big" }, "PNR " + t.pnr), chip, dl);
+}
+function downloadTicket(t) {
+  const tr = findTrain(t.trainNo) || { name: "", from: "", to: "" };
+  const text = ["======== RAILWAY TICKET ========", "PNR      : " + t.pnr, "Passenger: " + t.name + " (" + t.age + ", " + t.gender + ")",
+    "Train    : " + t.trainNo + " " + tr.name, "Route    : " + tr.from + " to " + tr.to, "Date     : " + t.date,
+    "Seat     : " + t.seat, "Status   : " + t.status, "Fare     : " + money(t.paid), "================================"].join("\n");
+  const a = el("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), download: "ticket_" + t.pnr + ".txt" });
+  document.body.append(a); a.click(); a.remove();
+}
+$("bookForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const out = $("bMsg"), t = findTrain($("bTrain").value);
+  $("bTicket").replaceChildren();
+  if (!t) return msg(out, "Please select a train.", false);
+  const ageRaw = Number($("bAge").value), age = Number.isInteger(ageRaw) ? ageRaw : 0;
+  const g = $("bGender").value ? $("bGender").value.charCodeAt(0) : 0;
+  put(0, $("bName").value.trim()); put(1, isoToC($("bDate").value));
+  const res = X.rw_book(t.no, age, g);
+  if (res < 0) return msg(out, ERR[String(res)] || "Booking failed.", false, "rw_book()");
+  const ticket = findPnr(res);
+  save();
+  msg(out, "Booked! PNR " + ticket.pnr + " | Seat " + ticket.seat, true, "rw_book()");
+  const box = $("bTicket");
+  box.append(ticketCard(ticket));
+  const dl = el("button", { type: "button", class: "ghost" }, "Download ticket");
+  dl.addEventListener("click", () => downloadTicket(ticket));
+  const pr = el("button", { type: "button", class: "ghost" }, "Print");
+  pr.addEventListener("click", () => window.print());
+  box.append(el("p", { class: "noprint row" }, dl, pr));
+  updateAvail(); renderTrains();
+  $("bName").value = ""; $("bAge").value = ""; $("bGender").value = "";
+});
+
+/* ---------- 3. cancel ---------- */
+$("cancelForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const out = $("cMsg"), res = $("cResult"); res.replaceChildren();
+  const raw = $("cPnr").value.trim();
+  if (!/^\d+$/.test(raw)) return msg(out, "Please enter a whole number.", false);
+  const t = findPnr(raw);
+  if (!t) return msg(out, ERR["-10"], false, "rw_find_ticket()");
+  if (t.status === "X") { res.append(ticketCard(t)); return msg(out, ERR["-11"], false, "rw_refund_preview()"); }
+  out.replaceChildren();
+  res.append(ticketCard(t));
+  const refund = X.rw_refund_preview(t.pnr) / 100;
+  res.append(el("p", {}, "Refund if cancelled: Rs " + money(refund) + " (75% of fare)"));
+  const b = el("button", { type: "button", class: "danger" }, "Confirm cancel");
+  b.addEventListener("click", () => {
+    const r = X.rw_cancel(t.pnr);
+    if (r < 0) return msg(out, ERR[String(r)] || "Cancel failed.", false, "rw_cancel()");
+    save();
+    res.replaceChildren(ticketCard(findPnr(t.pnr)));
+    msg(out, "Ticket cancelled. Refund Rs " + money(r / 100) + ". Seat is available again.", true, "rw_cancel()");
+    renderTrains();
+  });
+  res.append(b);
+});
+
+/* ---------- 4. status ---------- */
+$("statusForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const out = $("pMsg"), res = $("pResult"); res.replaceChildren(); out.replaceChildren();
+  const raw = $("pPnr").value.trim();
+  if (!/^\d+$/.test(raw)) return msg(out, "Please enter a whole number.", false);
+  const t = findPnr(raw);
+  if (!t) return msg(out, ERR["-10"], false, "rw_find_ticket()");
+  res.append(ticketCard(t));
+});
+
+/* ---------- 5. admin ---------- */
+let admin = false;
+function renderAdmin() {
+  $("adminLock").hidden = admin; $("adminPanel").hidden = !admin;
+  if (!admin) return;
+  const tbl = $("allBookings"); tbl.replaceChildren();
+  tbl.append(el("tr", {}, ...["PNR", "Train", "Name", "Date", "Status", "Seat"].map((h) => el("th", {}, h))));
+  const all = allTickets();
+  if (!all.length) { tbl.append(el("tr", {}, el("td", { colspan: "6" }, "No bookings."))); return; }
+  all.forEach((t) => tbl.append(el("tr", {}, el("td", {}, String(t.pnr)), el("td", {}, String(t.trainNo)), el("td", {}, t.name),
+    el("td", {}, t.date), el("td", {}, t.status), el("td", {}, String(t.seat)))));
+}
+$("loginForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  put(0, $("aPass").value);
+  if (X.rw_check_admin()) { admin = true; $("aPass").value = ""; $("aMsg").replaceChildren(); renderAdmin(); }
+  else msg($("aMsg"), "Wrong password.", false, "rw_check_admin()");
+});
+$("logout").addEventListener("click", () => { admin = false; renderAdmin(); });
+$("trainForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const out = $("tMsg"), no = Number($("tNo").value), seats = Number($("tSeats").value), fare = Number($("tFare").value);
+  if (!Number.isInteger(no) || no <= 0 || no > 2147483647 || !Number.isInteger(seats) || $("tFare").value === "" || !isFinite(fare) || fare < 0 || fare > 1000000)
+    return msg(out, ERR["-9"], false, "rw_add_train()");
+  const r = addTrainC(no, $("tName").value.trim(), $("tFrom").value.trim(), $("tTo").value.trim(), seats, Math.round(fare * 100));
+  if (r < 0) return msg(out, ERR[String(r)] || "Could not add the train.", false, "rw_add_train()");
+  save();
+  msg(out, "Train added.", true, "rw_add_train()"); e.target.reset(); renderTrains(); fillTrainSelect();
+});
+$("resetData").addEventListener("click", () => {
+  if (!confirm("Delete all bookings and restore the 3 demo trains?")) return;
+  X.rw_reset(); seed(); save(); renderAdmin(); renderTrains(); fillTrainSelect();
+});
+
+/* ---------- start: load the C code, then show the page ---------- */
+(async function start() {
+  try {
+    const bytes = Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0));
+    const { instance } = await WebAssembly.instantiate(bytes, {});
+    X = instance.exports;
+    $("coreInfo").textContent = "Powered by railway_core.c, compiled to WebAssembly (" + (bytes.length / 1024).toFixed(1) +
+      " KB). The PNR, seat count, full-train rejection and refund rules all run in C.";
+    load(); renderTrains(); fillTrainSelect(); renderAdmin();
+  } catch (err) {
+    document.querySelector("main").prepend(el("div", { class: "msg err" },
+      "This browser could not start the C code (WebAssembly). Try a recent Chrome, Edge, Firefox or Safari."));
+  }
+})();
+</script>
+</body>
+</html>
