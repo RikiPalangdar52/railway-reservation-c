@@ -1,9 +1,16 @@
 /* Lets the page open again without internet, once it has been opened at least once. */
-const CACHE = "railway-wasm-v1";
+const CACHE = "railway-wasm-v2";
 const FILES = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+const JSPDF = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
+  e.waitUntil(
+    caches.open(CACHE).then((c) => c.addAll(FILES))
+      /* jsPDF comes from another site: cache it too, but don't fail the whole
+         install if there is no internet right now (the app still works offline,
+         only the PDF ticket needs a first connection). */
+      .then(() => caches.open(CACHE)).then((c) => fetch(JSPDF).then((r) => c.put(JSPDF, r)).catch(() => {}))
+  );
   self.skipWaiting();
 });
 
